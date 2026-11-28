@@ -75,10 +75,18 @@ export function AuthProvider({ children }) {
       throw new Error('Credenciales inválidas. Verifica tu correo y contraseña.');
     }
 
+    if (usr.usr_estado === 'INACTIVO') {
+      await registrarAuditoria(usr.usr_email, 'ACCESO_DENEGADO_PENDIENTE', 'SEGURIDAD', 'Intento de ingreso con cuenta pendiente de aprobación', 'ALERTA');
+      throw new Error('Tu cuenta está PENDIENTE de aprobación por un administrador. Podrás ingresar cuando validen tu registro.');
+    }
+
+    // 1. Verificar si la cuenta ya está BLOQUEADA y enviar bloqueadoHasta al contador
     if (usr.usr_estado === 'BLOQUEADO') {
       if (usr.usr_bloqueado_hasta && new Date(usr.usr_bloqueado_hasta) > new Date()) {
         await registrarAuditoria(usr.usr_email, 'ACCESO_DENEGADO_BLOQUEO', 'SEGURIDAD', 'Intento de ingreso en cuenta bloqueada', 'BLOQUEADO');
-        throw new Error('Cuenta BLOQUEADA por exceder los 3 intentos fallidos. Contacta al administrador o espera 15 minutos.');
+        const err = new Error('Cuenta BLOQUEADA por exceder los 3 intentos fallidos.');
+        err.bloqueadoHasta = usr.usr_bloqueado_hasta;
+        throw err;
       } else {
         await supabase
           .from('tbl_sec_usuarios')
@@ -94,12 +102,26 @@ export function AuthProvider({ children }) {
       throw new Error('Tu contraseña ha expirado según las políticas globales. Debes renovarla.');
     }
 
-   const inputHash = await hashPasswordSHA256(password);
+    // 2. Validar contraseña SHA-256
+    const inputHash = await hashPasswordSHA256(password);
     if (inputHash !== usr.usr_password_hash) {
       const nuevosIntentos = (usr.usr_intentos_fallidos || 0) + 1;
 
       if (nuevosIntentos >= maxIntentos) {
-        const bloqueoHasta = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        // Consultar rol para definir minutos exactos de bloqueo (Paciente: 3 min, Fisio: 10 min, Admin: 15 min)
+        const { data: usrRol } = await supabase
+          .from('tbl_sec_usuarios_roles')
+          .select('tbl_sec_roles(rol_codigo)')
+          .eq('usr_id', usr.usr_id)
+          .maybeSingle();
+
+        const rolCodigo = usrRol?.tbl_sec_roles?.rol_codigo || 'ROL_PACIENTE';
+        let minutosBloqueo = 15;
+        if (rolCodigo === 'ROL_PACIENTE') minutosBloqueo = 3;
+        if (rolCodigo === 'ROL_FISIO') minutosBloqueo = 10;
+
+        const bloqueoHasta = new Date(Date.now() + minutosBloqueo * 60 * 1000).toISOString();
+
         await supabase
           .from('tbl_sec_usuarios')
           .update({
@@ -113,10 +135,13 @@ export function AuthProvider({ children }) {
           usr.usr_email,
           'CUENTA_BLOQUEADA',
           'SEGURIDAD',
-          `Cuenta bloqueada tras ${nuevosIntentos} intentos fallidos`,
+          `Cuenta bloqueada por ${minutosBloqueo} min tras ${nuevosIntentos} intentos fallidos (${rolCodigo})`,
           'BLOQUEADO'
         );
-        throw new Error(`Contraseña incorrecta. Límite de ${maxIntentos} intentos alcanzado: Cuenta BLOQUEADA.`);
+
+        const err = new Error(`Contraseña incorrecta. Límite de ${maxIntentos} intentos alcanzado: Cuenta BLOQUEADA por ${minutosBloqueo} minutos.`);
+        err.bloqueadoHasta = bloqueoHasta;
+        throw err;
       } else {
         await supabase
           .from('tbl_sec_usuarios')
@@ -140,8 +165,48 @@ export function AuthProvider({ children }) {
       .eq('usr_id', usr.usr_id);
 
     if (usr.usr_mfa_enabled) {
-      setPending2FAUser(usr);
-      await registrarAuditoria(usr.usr_email, 'CREDENCIALES_VALIDAS_2FA', 'AUTENTICACION', 'Primer factor superado. Esperando código OTP 2FA', 'PENDIENTE');
+      const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usr.usr_email);
+      let usuarioPara2FA = usr;
+
+      if (!esDemoFijo) {
+        const codigoDinamico = Math.floor(100000 + Math.random() * 900000).toString();
+
+        // 1. Guardar el OTP generado en Supabase para validarlo en el paso 2
+        const { error: updateErr } = await supabase
+          .from('tbl_sec_usuarios')
+          .update({ usr_mfa_secret: codigoDinamico })
+          .eq('usr_id', usr.usr_id);
+
+        if (updateErr) {
+          throw new Error('No se pudo generar el código de verificación 2FA.');
+        }
+
+        // 2. Enviar correo real a través de la Edge Function send-otp (SendGrid)
+        const { error: fnError } = await supabase.functions.invoke('send-otp', {
+          body: {
+            email: usr.usr_email,
+            nombre: usr.usr_username,
+            otpCode: codigoDinamico,
+          },
+        });
+
+        if (fnError) {
+          throw new Error('No se pudo enviar el correo de verificación 2FA. Revisa tu conexión.');
+        }
+
+        usuarioPara2FA = { ...usr, usr_mfa_secret: codigoDinamico };
+      }
+
+      setPending2FAUser(usuarioPara2FA);
+      await registrarAuditoria(
+        usr.usr_email,
+        'CREDENCIALES_VALIDAS_2FA',
+        'AUTENTICACION',
+        esDemoFijo
+          ? 'Primer factor superado. Esperando código OTP 2FA de demostración'
+          : 'Primer factor superado. Código OTP de 6 dígitos enviado por correo vía SendGrid',
+        'PENDIENTE'
+      );
       return { requires2FA: true };
     } else {
       await finalizarInicioSesion(usr);
@@ -149,7 +214,7 @@ export function AuthProvider({ children }) {
     }
   };
 
-const verify2FACode = async (code) => {
+  const verify2FACode = async (code) => {
     if (!pending2FAUser) throw new Error('No hay una verificación 2FA pendiente.');
 
     if (code.trim() !== pending2FAUser.usr_mfa_secret) {
@@ -158,6 +223,16 @@ const verify2FACode = async (code) => {
     }
 
     const usrVerificado = pending2FAUser;
+    const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usrVerificado.usr_email);
+
+    // Invalidar el código OTP tras su uso en usuarios reales (One-Time Password)
+    if (!esDemoFijo) {
+      await supabase
+        .from('tbl_sec_usuarios')
+        .update({ usr_mfa_secret: null })
+        .eq('usr_id', usrVerificado.usr_id);
+    }
+
     await registrarAuditoria(usrVerificado.usr_email, '2FA_VERIFICADO', 'AUTENTICACION', 'Doble factor validado correctamente', 'EXITOSO');
     await finalizarInicioSesion(usrVerificado);
     setPending2FAUser(null);

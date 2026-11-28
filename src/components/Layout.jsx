@@ -58,11 +58,11 @@ export default function Layout() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex text-[#0F172A]">
-      {/* Sidebar Escritorio */}
-      <aside className="hidden md:flex w-64 bg-white border-r border-slate-200 flex-col justify-between p-5 shrink-0">
-        <div>
+      {/* Sidebar Escritorio Fijo (h-screen sticky top-0) */}
+      <aside className="hidden md:flex w-64 h-screen sticky top-0 bg-white border-r border-slate-200 flex-col justify-between p-5 shrink-0">
+        <div className="flex-1 overflow-y-auto pr-1">
           <div className="flex items-center gap-3 mb-8 px-1">
-            <div className="w-10 h-10 rounded-xl bg-[#0284C7] text-white flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-[#0284C7] text-white flex items-center justify-center shadow-sm shrink-0">
               <HeartPulse size={22} />
             </div>
             <div>
@@ -97,7 +97,8 @@ export default function Layout() {
           </nav>
         </div>
 
-        <div className="pt-4 border-t border-slate-100">
+        {/* Bloque Inferior Siempre Visible */}
+        <div className="pt-4 border-t border-slate-100 shrink-0">
           <div className="p-3 rounded-xl bg-slate-50 mb-3">
             <p className="text-xs font-bold text-slate-800 truncate">{user.usr_nombre_completo}</p>
             <p className="text-[11px] text-[#0284C7] font-semibold">{role?.rol_nombre}</p>
@@ -202,3 +203,4 @@ export default function Layout() {
     </div>
   );
 }
+

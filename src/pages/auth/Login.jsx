@@ -1,20 +1,49 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { HeartPulse, Lock, Mail, AlertCircle, ShieldCheck } from 'lucide-react';
+import { HeartPulse, Lock, Mail, AlertCircle, ShieldCheck, Clock } from 'lucide-react';
 
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [bloqueadoHasta, setBloqueadoHasta] = useState(null);
+  const [segundosRestantes, setSegundosRestantes] = useState(0);
 
   const { loginStep1 } = useAuth();
   const navigate = useNavigate();
 
+  // Temporizador en vivo cuando la cuenta está bloqueada
+  useEffect(() => {
+    if (!bloqueadoHasta) return;
+
+    const actualizarContador = () => {
+      const diff = Math.ceil((new Date(bloqueadoHasta) - new Date()) / 1000);
+      if (diff <= 0) {
+        setBloqueadoHasta(null);
+        setSegundosRestantes(0);
+        setErrorMsg('');
+      } else {
+        setSegundosRestantes(diff);
+      }
+    };
+
+    actualizarContador();
+    const timer = setInterval(actualizarContador, 1000);
+    return () => clearInterval(timer);
+  }, [bloqueadoHasta]);
+
+  const formatearTiempo = (totalSegundos) => {
+    const min = Math.floor(totalSegundos / 60).toString().padStart(2, '0');
+    const seg = (totalSegundos % 60).toString().padStart(2, '0');
+    return `${min}:${seg}`;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setBloqueadoHasta(null);
     setLoading(true);
     try {
       const result = await loginStep1(email, password);
@@ -25,6 +54,9 @@ export default function Login() {
       }
     } catch (err) {
       setErrorMsg(err.message);
+      if (err.bloqueadoHasta) {
+        setBloqueadoHasta(err.bloqueadoHasta);
+      }
     } finally {
       setLoading(false);
     }
@@ -42,11 +74,24 @@ export default function Login() {
           <p className="text-sm text-slate-500 mt-1">Portal de Acceso Seguro · Tegucigalpa, M.D.C.</p>
         </div>
 
-        {/* Alerta de Error o Bloqueo */}
+        {/* Alerta de Error o Bloqueo con Contador */}
         {errorMsg && (
-          <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-red-700 text-sm">
-            <AlertCircle size={18} className="shrink-0 mt-0.5" />
-            <span>{errorMsg}</span>
+          <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle size={18} className="shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+
+            {segundosRestantes > 0 && (
+              <div className="mt-3 pt-2.5 border-t border-red-200/70 flex items-center justify-between bg-white/70 px-3 py-2 rounded-lg">
+                <span className="text-xs font-semibold text-red-800 flex items-center gap-1.5">
+                  <Clock size={14} /> Tiempo restante de bloqueo:
+                </span>
+                <span className="font-mono font-bold text-base text-red-700">
+                  {formatearTiempo(segundosRestantes)}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -87,15 +132,27 @@ export default function Login() {
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-sm transition cursor-pointer disabled:opacity-60"
+            disabled={loading || segundosRestantes > 0}
+            className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            {loading ? 'Verificando credenciales...' : 'Iniciar Sesión'}
+            {segundosRestantes > 0
+              ? `Cuenta bloqueada (${formatearTiempo(segundosRestantes)})`
+              : loading
+              ? 'Verificando credenciales...'
+              : 'Iniciar Sesión'}
           </button>
         </form>
 
+        {/* Enlace al Registro de Nuevos Usuarios */}
+        <p className="text-center text-sm text-slate-600 mt-5">
+          ¿No tienes cuenta en FisioNet?{' '}
+          <Link to="/register" className="text-[#0284C7] font-semibold hover:underline">
+            Regístrate aquí
+          </Link>
+        </p>
+
         {/* Pie informativo de políticas de seguridad */}
-        <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-xs text-slate-400">
+        <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-xs text-slate-400">
           <ShieldCheck size={15} className="text-[#0284C7]" />
           <span>Encriptación SHA-256 · Bloqueo tras 3 intentos · 2FA</span>
         </div>

@@ -1,12 +1,14 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
 import Verify2FA from './pages/auth/Verify2FA';
 import Layout from './components/Layout';
 import Parametros from './pages/admin/Parametros';
 import SeguridadRBAC from './pages/admin/SeguridadRBAC';
 import Auditoria from './pages/admin/Auditoria';
-import { PanelEjecutivo, CitasView, FisioterapeutasView, CoberturaView } from './pages/VistasOperativas';
+import GestionFisioterapeutas from './pages/admin/GestionFisioterapeutas';
+import { PanelEjecutivo, CitasView, CoberturaView } from './pages/VistasOperativas';
 import { ShieldOff } from 'lucide-react';
 
 function ProtectedRoute({ moduloCodigo, children }) {
@@ -23,7 +25,7 @@ function ProtectedRoute({ moduloCodigo, children }) {
         </div>
         <h2 className="text-xl font-bold text-slate-900">Acceso Denegado (Error 403)</h2>
         <p className="text-sm text-slate-500 mt-2">
-          Tu rol actual no posee privilegios de lectura sobre este módulo según la matriz de seguridad RBAC[cite: 27].
+          Tu rol actual no posee privilegios de lectura sobre este módulo según la matriz de seguridad RBAC.
         </p>
       </div>
     );
@@ -37,9 +39,12 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          {/* Rutas Públicas */}
           <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
           <Route path="/verify-2fa" element={<Verify2FA />} />
 
+          {/* Rutas Protegidas dentro del Layout Maestro */}
           <Route element={<Layout />}>
             <Route
               path="/panel"
@@ -61,7 +66,7 @@ export default function App() {
               path="/fisioterapeutas"
               element={
                 <ProtectedRoute moduloCodigo="MOD_FISIOS">
-                  <FisioterapeutasView />
+                  <GestionFisioterapeutas />
                 </ProtectedRoute>
               }
             />
