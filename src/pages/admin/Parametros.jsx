@@ -13,7 +13,26 @@ export default function Parametros() {
   const cargarDatos = async () => {
     const { data: params } = await supabase.from('tbl_sec_parametros').select('*').order('par_id');
     const { data: usrs } = await supabase.from('tbl_sec_usuarios').select('*').order('usr_id');
-    setParametros(params || []);
+
+    // Convertimos JWT_EXPIRACION_SEG a minutos solo para la vista del usuario
+    const paramsFormateados = (params || []).map((p) => {
+      if (p.par_codigo === 'JWT_EXPIRACION_SEG') {
+        const segundos = Number(p.par_valor) || 900;
+        return {
+          ...p,
+          par_valor: String(Math.max(1, Math.round(segundos / 60))),
+          par_nombre_vista: 'Vigencia de Token JWT (minutos)',
+          par_desc_vista: 'Tiempo de sesión activa en minutos antes de exigir reautenticación',
+        };
+      }
+      return {
+        ...p,
+        par_nombre_vista: p.par_nombre,
+        par_desc_vista: p.par_descripcion,
+      };
+    });
+
+    setParametros(paramsFormateados);
     setUsuarios(usrs || []);
   };
 
@@ -30,20 +49,32 @@ export default function Parametros() {
   const guardarParametro = async (param) => {
     setGuardando(true);
     setMensaje('');
+
+    // Si es el token JWT, multiplicamos los minutos por 60 para guardar segundos en la BD
+    let valorParaBD = param.par_valor;
+    let detalleAuditoria = `Parámetro ${param.par_codigo} actualizado a valor: ${param.par_valor}`;
+
+    if (param.par_codigo === 'JWT_EXPIRACION_SEG') {
+      const minutos = Math.max(1, Number(param.par_valor) || 15);
+      const segundos = minutos * 60;
+      valorParaBD = String(segundos);
+      detalleAuditoria = `Parámetro ${param.par_codigo} actualizado a ${minutos} min (${segundos} seg)`;
+    }
+
     await supabase
       .from('tbl_sec_parametros')
-      .update({ par_valor: param.par_valor })
+      .update({ par_valor: valorParaBD })
       .eq('par_id', param.par_id);
 
     await registrarAuditoria(
       user.usr_email,
       'ACTUALIZAR_PARAMETRO',
       'PARAMETROS',
-      `Parámetro ${param.par_codigo} actualizado a valor: ${param.par_valor}`,
+      detalleAuditoria,
       'EXITOSO'
     );
 
-    setMensaje(`Parámetro "${param.par_nombre}" guardado correctamente.`);
+    setMensaje(`Parámetro "${param.par_nombre_vista}" guardado correctamente.`);
     setGuardando(false);
   };
 
@@ -70,7 +101,7 @@ export default function Parametros() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Políticas de Seguridad y Parámetros Globales</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Configuración de umbral de bloqueo por intentos, vigencia de tokens JWT y control de cuentas[cite: 27].
+          Configuración de umbral de bloqueo por intentos, vigencia de tokens JWT y control de cuentas.
         </p>
       </div>
 
@@ -93,8 +124,10 @@ export default function Parametros() {
               className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200"
             >
               <div>
-                <p className="text-sm font-bold text-slate-800">{p.par_nombre}</p>
-                <p className="text-xs text-slate-500">{p.par_descripcion} ({p.par_codigo})</p>
+                <p className="text-sm font-bold text-slate-800">{p.par_nombre_vista}</p>
+                <p className="text-xs text-slate-500">
+                  {p.par_desc_vista} ({p.par_codigo})
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -106,7 +139,7 @@ export default function Parametros() {
                 <button
                   onClick={() => guardarParametro(p)}
                   disabled={guardando}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   <Save size={14} /> Guardar
                 </button>
@@ -139,13 +172,23 @@ export default function Parametros() {
                   <td className="py-3 px-4 font-semibold">{u.usr_nombre_completo}</td>
                   <td className="py-3 px-4 text-slate-600">{u.usr_email}</td>
                   <td className="py-3 px-4">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${u.usr_mfa_enabled ? 'bg-sky-50 text-[#0284C7]' : 'bg-slate-100 text-slate-500'}`}>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                        u.usr_mfa_enabled ? 'bg-sky-50 text-[#0284C7]' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
                       {u.usr_mfa_enabled ? 'Activo' : 'Inactivo'}
                     </span>
                   </td>
                   <td className="py-3 px-4 font-mono font-bold">{u.usr_intentos_fallidos}</td>
                   <td className="py-3 px-4">
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${u.usr_estado === 'ACTIVO' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                        u.usr_estado === 'ACTIVO'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-red-50 text-red-700'
+                      }`}
+                    >
                       {u.usr_estado}
                     </span>
                   </td>

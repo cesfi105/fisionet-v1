@@ -94,10 +94,27 @@ export default function SeguridadRBAC() {
     cargarTodo();
   };
 
+  // Helper para obtener el rol_codigo de cada usuario
+  const getRolCodigoUsuario = (u) => {
+    const rolId = u.tbl_sec_usuarios_roles?.[0]?.rol_id;
+    return (
+      u.tbl_sec_usuarios_roles?.[0]?.tbl_sec_roles?.rol_codigo ||
+      roles.find((r) => r.rol_id === rolId)?.rol_codigo ||
+      'ROL_PACIENTE'
+    );
+  };
+
   // Abre el modal de advertencia antes de guardar el cambio de rol
   const solicitarCambioRol = (usr, nuevoRolIdStr) => {
     const nuevoRolId = parseInt(nuevoRolIdStr, 10);
     const rolActualId = usr.tbl_sec_usuarios_roles?.[0]?.rol_id || 3;
+    const codigoRolActual = getRolCodigoUsuario(usr);
+
+    // Bloqueo de seguridad: un Administrador es fijo y no puede degradarse a Paciente ni Fisioterapeuta
+    if (codigoRolActual === 'ROL_ADMIN' || usr.usr_id === user?.usr_id || usr.usr_id === 1) {
+      return;
+    }
+
     if (nuevoRolId === rolActualId) return;
 
     const rolActualObj = roles.find((r) => r.rol_id === rolActualId);
@@ -138,16 +155,6 @@ export default function SeguridadRBAC() {
     } finally {
       setGuardandoRol(false);
     }
-  };
-
-  // Helper para obtener el rol_codigo de cada usuario
-  const getRolCodigoUsuario = (u) => {
-    const rolId = u.tbl_sec_usuarios_roles?.[0]?.rol_id;
-    return (
-      u.tbl_sec_usuarios_roles?.[0]?.tbl_sec_roles?.rol_codigo ||
-      roles.find((r) => r.rol_id === rolId)?.rol_codigo ||
-      'ROL_PACIENTE'
-    );
   };
 
   // Contadores por categoría
@@ -338,6 +345,8 @@ export default function SeguridadRBAC() {
             usuariosFiltrados.map((u) => {
               const rolActualId = u.tbl_sec_usuarios_roles?.[0]?.rol_id || 3;
               const esActivo = (u.usr_estado || 'ACTIVO') === 'ACTIVO';
+              const esAdminFijo =
+                getRolCodigoUsuario(u) === 'ROL_ADMIN' || u.usr_id === user?.usr_id || u.usr_id === 1;
 
               return (
                 <div
@@ -360,17 +369,27 @@ export default function SeguridadRBAC() {
                     <p className="text-xs text-slate-500 mt-0.5">{u.usr_email}</p>
                   </div>
 
-                  <select
-                    value={rolActualId}
-                    onChange={(e) => solicitarCambioRol(u, e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:border-[#0284C7] cursor-pointer"
-                  >
-                    {roles.map((r) => (
-                      <option key={r.rol_id} value={r.rol_id}>
-                        {r.rol_nombre}
-                      </option>
-                    ))}
-                  </select>
+                  {esAdminFijo ? (
+                    <div
+                      title="Por seguridad del sistema, el rol Administrador es fijo y no puede degradarse"
+                      className="px-3.5 py-2 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-[#0284C7] flex items-center gap-1.5 select-none"
+                    >
+                      <Shield size={14} />
+                      Administrador (Fijo)
+                    </div>
+                  ) : (
+                    <select
+                      value={rolActualId}
+                      onChange={(e) => solicitarCambioRol(u, e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:border-[#0284C7] cursor-pointer"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.rol_id} value={r.rol_id}>
+                          {r.rol_nombre}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               );
             })
