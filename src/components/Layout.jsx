@@ -10,6 +10,7 @@ import {
   Sliders,
   Shield,
   FileText,
+  Database,
   LogOut,
   Clock,
   Menu,
@@ -24,6 +25,7 @@ const MENU_ITEMS = [
   { codigo: 'MOD_PARAMETROS', label: 'Políticas y Parámetros', ruta: '/parametros', icon: Sliders },
   { codigo: 'MOD_RBAC', label: 'Seguridad RBAC', ruta: '/seguridad', icon: Shield },
   { codigo: 'MOD_AUDITORIA', label: 'Bitácora de Auditoría', ruta: '/auditoria', icon: FileText },
+  { codigo: 'MOD_BACKUP', label: 'Backup y Restore BD', ruta: '/backup', icon: Database },
 ];
 
 export default function Layout() {

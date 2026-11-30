@@ -3,11 +3,13 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
 import Verify2FA from './pages/auth/Verify2FA';
+import RecoverAccount from './pages/auth/RecoverAccount';
 import Layout from './components/Layout';
 import Parametros from './pages/admin/Parametros';
 import SeguridadRBAC from './pages/admin/SeguridadRBAC';
 import Auditoria from './pages/admin/Auditoria';
 import GestionFisioterapeutas from './pages/admin/GestionFisioterapeutas';
+import BackupRestore from './pages/admin/BackupRestore';
 import { PanelEjecutivo, CitasView, CoberturaView } from './pages/VistasOperativas';
 import { ShieldOff } from 'lucide-react';
 
@@ -43,6 +45,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/verify-2fa" element={<Verify2FA />} />
+          <Route path="/recover-account" element={<RecoverAccount />} />
 
           {/* Rutas Protegidas dentro del Layout Maestro */}
           <Route element={<Layout />}>
@@ -99,6 +102,14 @@ export default function App() {
               element={
                 <ProtectedRoute moduloCodigo="MOD_AUDITORIA">
                   <Auditoria />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/backup"
+              element={
+                <ProtectedRoute moduloCodigo="MOD_BACKUP">
+                  <BackupRestore />
                 </ProtectedRoute>
               }
             />

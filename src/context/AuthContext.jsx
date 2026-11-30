@@ -80,7 +80,6 @@ export function AuthProvider({ children }) {
       throw new Error('Tu cuenta está PENDIENTE de aprobación por un administrador. Podrás ingresar cuando validen tu registro.');
     }
 
-    // 1. Verificar si la cuenta ya está BLOQUEADA y enviar bloqueadoHasta al contador
     if (usr.usr_estado === 'BLOQUEADO') {
       if (usr.usr_bloqueado_hasta && new Date(usr.usr_bloqueado_hasta) > new Date()) {
         await registrarAuditoria(usr.usr_email, 'ACCESO_DENEGADO_BLOQUEO', 'SEGURIDAD', 'Intento de ingreso en cuenta bloqueada', 'BLOQUEADO');
@@ -99,16 +98,14 @@ export function AuthProvider({ children }) {
 
     if (usr.usr_clave_expira_en && new Date(usr.usr_clave_expira_en) < new Date()) {
       await registrarAuditoria(usr.usr_email, 'CLAVE_EXPIRADA', 'SEGURIDAD', 'Contraseña vencida por política de vigencia', 'ALERTA');
-      throw new Error('Tu contraseña ha expirado según las políticas globales. Debes renovarla.');
+      throw new Error('Tu contraseña ha expirado según las políticas globales. Usa "Recuperar cuenta" para renovarla.');
     }
 
-    // 2. Validar contraseña SHA-256
     const inputHash = await hashPasswordSHA256(password);
     if (inputHash !== usr.usr_password_hash) {
       const nuevosIntentos = (usr.usr_intentos_fallidos || 0) + 1;
 
       if (nuevosIntentos >= maxIntentos) {
-        // Consultar rol para definir minutos exactos de bloqueo (Paciente: 3 min, Fisio: 10 min, Admin: 15 min)
         const { data: usrRol } = await supabase
           .from('tbl_sec_usuarios_roles')
           .select('tbl_sec_roles(rol_codigo)')
@@ -171,7 +168,6 @@ export function AuthProvider({ children }) {
       if (!esDemoFijo) {
         const codigoDinamico = Math.floor(100000 + Math.random() * 900000).toString();
 
-        // 1. Guardar el OTP generado en Supabase para validarlo en el paso 2
         const { error: updateErr } = await supabase
           .from('tbl_sec_usuarios')
           .update({ usr_mfa_secret: codigoDinamico })
@@ -181,7 +177,6 @@ export function AuthProvider({ children }) {
           throw new Error('No se pudo generar el código de verificación 2FA.');
         }
 
-        // 2. Enviar correo real a través de la Edge Function send-otp (SendGrid)
         const { error: fnError } = await supabase.functions.invoke('send-otp', {
           body: {
             email: usr.usr_email,
@@ -225,17 +220,171 @@ export function AuthProvider({ children }) {
     const usrVerificado = pending2FAUser;
     const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usrVerificado.usr_email);
 
-    // Invalidar el código OTP tras su uso en usuarios reales (One-Time Password)
+    // Rotar el OTP tras su uso para invalidar el anterior sin violar NOT NULL
     if (!esDemoFijo) {
+      const nuevoSecret = Math.floor(100000 + Math.random() * 900000).toString();
       await supabase
         .from('tbl_sec_usuarios')
-        .update({ usr_mfa_secret: null })
+        .update({ usr_mfa_secret: nuevoSecret })
         .eq('usr_id', usrVerificado.usr_id);
     }
 
     await registrarAuditoria(usrVerificado.usr_email, '2FA_VERIFICADO', 'AUTENTICACION', 'Doble factor validado correctamente', 'EXITOSO');
     await finalizarInicioSesion(usrVerificado);
     setPending2FAUser(null);
+  };
+
+  // =========================================================================
+  // MÉTODOS DE RECUPERACIÓN DE CUENTA (1: CORREO + OTP | 2: CÓDIGO 2FA ACTIVO)
+  // =========================================================================
+  const solicitarRecuperacionOTP = async (email, metodo = 'EMAIL_OTP') => {
+    const emailNorm = email.trim().toLowerCase();
+    const { data: usr, error } = await supabase
+      .from('tbl_sec_usuarios')
+      .select('*')
+      .eq('usr_email', emailNorm)
+      .maybeSingle();
+
+    if (error || !usr) {
+      await registrarAuditoria(emailNorm, 'RECUPERACION_FALLIDA', 'RECUPERACION_CUENTA', 'Solicitud de recuperación para correo no registrado', 'FALLIDO');
+      throw new Error('No existe una cuenta asociada a ese correo electrónico.');
+    }
+
+    if (usr.usr_estado === 'INACTIVO') {
+      throw new Error('Tu cuenta aún está pendiente de aprobación por el administrador.');
+    }
+
+    const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usr.usr_email);
+
+    // Método 2FA: verifica que tenga 2FA activo
+    if (metodo === '2FA_DIRECTO') {
+      if (!usr.usr_mfa_enabled || !usr.usr_mfa_secret) {
+        throw new Error('Esta cuenta no tiene un código 2FA activo disponible. Usa el método de Correo + Código OTP.');
+      }
+      await registrarAuditoria(usr.usr_email, 'SOLICITUD_RECUPERACION_2FA', 'RECUPERACION_CUENTA', 'Inicio de recuperación de cuenta mediante 2FA activo', 'PENDIENTE');
+      return {
+        esDemoFijo,
+        codigoDemo: esDemoFijo ? usr.usr_mfa_secret : null,
+        mensaje: 'Ingresa el código 2FA de 6 dígitos vinculado a tu cuenta y define tu nueva contraseña.',
+      };
+    }
+
+    // Método EMAIL_OTP: genera OTP de 6 dígitos y lo envía vía SendGrid
+    const codigoOTP = esDemoFijo
+      ? usr.usr_mfa_secret || '123456'
+      : Math.floor(100000 + Math.random() * 900000).toString();
+
+    if (!esDemoFijo) {
+      const { error: updErr } = await supabase
+        .from('tbl_sec_usuarios')
+        .update({ usr_mfa_secret: codigoOTP })
+        .eq('usr_id', usr.usr_id);
+
+      if (updErr) {
+        throw new Error('No se pudo generar el código de recuperación.');
+      }
+
+      const { error: fnError } = await supabase.functions.invoke('send-otp', {
+        body: {
+          email: usr.usr_email,
+          nombre: usr.usr_username,
+          otpCode: codigoOTP,
+        },
+      });
+
+      if (fnError) {
+        throw new Error('No se pudo enviar el correo de recuperación. Verifica tu conexión.');
+      }
+    }
+
+    await registrarAuditoria(
+      usr.usr_email,
+      'SOLICITUD_RECUPERACION_OTP',
+      'RECUPERACION_CUENTA',
+      esDemoFijo
+        ? 'Código OTP de recuperación generado (modo demostración)'
+        : 'Código OTP de recuperación de 6 dígitos enviado al correo vía SendGrid',
+      'PENDIENTE'
+    );
+
+    return {
+      esDemoFijo,
+      codigoDemo: esDemoFijo ? codigoOTP : null,
+      mensaje: esDemoFijo
+        ? 'Cuenta demo detectada: usa el código de verificación mostrado abajo.'
+        : `Hemos enviado un código OTP de 6 dígitos a ${usr.usr_email}.`,
+    };
+  };
+
+  const confirmarRecuperacionCuenta = async ({ email, otpCode, nuevaPassword, metodo = 'EMAIL_OTP', soloDesbloquear = false }) => {
+    const emailNorm = email.trim().toLowerCase();
+    const { data: usr } = await supabase
+      .from('tbl_sec_usuarios')
+      .select('*')
+      .eq('usr_email', emailNorm)
+      .maybeSingle();
+
+    if (!usr) {
+      throw new Error('Usuario no encontrado.');
+    }
+
+    if (!usr.usr_mfa_secret || otpCode.trim() !== usr.usr_mfa_secret) {
+      await registrarAuditoria(
+        usr.usr_email,
+        'RECUPERACION_OTP_INVALIDO',
+        'RECUPERACION_CUENTA',
+        `Código ${metodo} incorrecto durante recuperación de cuenta`,
+        'FALLIDO'
+      );
+      throw new Error('El código de verificación de 6 dígitos es incorrecto.');
+    }
+
+    const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usr.usr_email);
+    const nuevoSecretInvalidador = Math.floor(100000 + Math.random() * 900000).toString();
+
+    const camposActualizar = {
+      usr_estado: 'ACTIVO',
+      usr_intentos_fallidos: 0,
+      usr_bloqueado_hasta: null,
+      usr_mfa_secret: esDemoFijo ? usr.usr_mfa_secret : nuevoSecretInvalidador,
+    };
+
+    if (!soloDesbloquear && nuevaPassword) {
+      camposActualizar.usr_password_hash = await hashPasswordSHA256(nuevaPassword);
+
+      if ('usr_clave_expira_en' in usr) {
+        const { data: paramVigencia } = await supabase
+          .from('tbl_sec_parametros')
+          .select('par_valor')
+          .eq('par_codigo', 'VIGENCIA_CLAVE_DIAS')
+          .maybeSingle();
+        const diasVigencia = parseInt(paramVigencia?.par_valor || '90', 10);
+        camposActualizar.usr_clave_expira_en = new Date(
+          Date.now() + diasVigencia * 24 * 60 * 60 * 1000
+        ).toISOString();
+      }
+    }
+
+    const { error: errUpdate } = await supabase
+      .from('tbl_sec_usuarios')
+      .update(camposActualizar)
+      .eq('usr_id', usr.usr_id);
+
+    if (errUpdate) {
+      throw new Error(`Error al actualizar cuenta: ${errUpdate.message}`);
+    }
+
+    const detalleAuditoria = soloDesbloquear
+      ? `Cuenta desbloqueada exitosamente mediante ${metodo}`
+      : `Contraseña restablecida y cuenta activa mediante ${metodo}`;
+
+    await registrarAuditoria(
+      usr.usr_email,
+      soloDesbloquear ? 'CUENTA_DESBLOQUEADA_USUARIO' : 'CLAVE_RESTABLECIDA',
+      'RECUPERACION_CUENTA',
+      detalleAuditoria,
+      'EXITOSO'
+    );
   };
 
   const finalizarInicioSesion = async (usr) => {
@@ -299,6 +448,8 @@ export function AuthProvider({ children }) {
         loading,
         loginStep1,
         verify2FACode,
+        solicitarRecuperacionOTP,
+        confirmarRecuperacionCuenta,
         logout,
         registrarAuditoria,
       }}
