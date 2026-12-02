@@ -13,6 +13,7 @@ import {
   Database,
   LogOut,
   Clock,
+  RefreshCw,
   Menu,
   X,
 } from 'lucide-react';
@@ -29,7 +30,7 @@ const MENU_ITEMS = [
 ];
 
 export default function Layout() {
-  const { user, role, permissions, jwtExpiresAt, logout, loading } = useAuth();
+  const { user, role, permissions, jwtExpiresAt, renovarSesion, logout, loading } = useAuth();
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -57,6 +58,8 @@ export default function Layout() {
     const s = (secs % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
   };
+
+  const alertaExpiracion = secondsLeft > 0 && secondsLeft <= 10;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex text-[#0F172A]">
@@ -130,12 +133,32 @@ export default function Layout() {
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
-              <Clock size={14} className="text-amber-600" />
-              <span>Token JWT expira en:</span>
+          <div className="flex items-center gap-2">
+            <div
+              className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-xl border transition-colors ${
+                alertaExpiracion
+                  ? 'bg-red-50 text-red-700 border-red-300 animate-pulse font-bold'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              <Clock size={14} className={alertaExpiracion ? 'text-red-600' : 'text-amber-600'} />
+              <span>Sesión expira en:</span>
               <strong className="font-mono">{formatTime(secondsLeft)}</strong>
             </div>
+
+            <button
+              type="button"
+              onClick={renovarSesion}
+              title="Renovar tiempo de sesión"
+              className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition cursor-pointer ${
+                alertaExpiracion
+                  ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 animate-pulse'
+                  : 'bg-sky-50 hover:bg-sky-100 text-[#0284C7] border-sky-200'
+              }`}
+            >
+              <RefreshCw size={13} />
+              <span className="hidden sm:inline">Renovar</span>
+            </button>
           </div>
         </header>
 
@@ -205,4 +228,3 @@ export default function Layout() {
     </div>
   );
 }
-

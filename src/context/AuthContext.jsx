@@ -45,13 +45,43 @@ export function AuthProvider({ children }) {
     if (!jwtExpiresAt || !user) return;
     const interval = setInterval(() => {
       if (new Date() >= new Date(jwtExpiresAt)) {
-        registrarAuditoria(user.usr_email, 'JWT_EXPIRADO', 'SEGURIDAD', 'Sesión cerrada por caducidad de token JWT', 'ALERTA');
+        registrarAuditoria(user.usr_email, 'JWT_EXPIRADO', 'SEGURIDAD', 'Sesión cerrada por caducidad de tiempo de sesión', 'ALERTA');
         logout(true);
-        alert('Tu sesión (Token JWT) ha expirado por política de seguridad. Inicia sesión nuevamente.');
+        alert('Tu sesión ha expirado por política de seguridad. Inicia sesión nuevamente.');
       }
     }, 1000);
     return () => clearInterval(interval);
   }, [jwtExpiresAt, user]);
+
+  const renovarSesion = async () => {
+    if (!user) return;
+
+    const { data: jwtParam } = await supabase
+      .from('tbl_sec_parametros')
+      .select('par_valor')
+      .eq('par_codigo', 'JWT_EXPIRACION_SEG')
+      .maybeSingle();
+
+    const segundosVigencia = parseInt(jwtParam?.par_valor || '900', 10);
+    const nuevaExpiracion = new Date(Date.now() + segundosVigencia * 1000).toISOString();
+
+    const sessionPayload = {
+      user,
+      role,
+      permissions,
+      expiresAt: nuevaExpiracion,
+    };
+    localStorage.setItem('fisionet_session', JSON.stringify(sessionPayload));
+    setJwtExpiresAt(nuevaExpiracion);
+
+    await registrarAuditoria(
+      user.usr_email,
+      'RENOVACION_SESION',
+      'SEGURIDAD',
+      `Sesión renovada manualmente por ${segundosVigencia} segundos adicionales`,
+      'EXITOSO'
+    );
+  };
 
   const loginStep1 = async (email, password) => {
     const { data: paramData } = await supabase
@@ -220,7 +250,6 @@ export function AuthProvider({ children }) {
     const usrVerificado = pending2FAUser;
     const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usrVerificado.usr_email);
 
-    // Rotar el OTP tras su uso para invalidar el anterior sin violar NOT NULL
     if (!esDemoFijo) {
       const nuevoSecret = Math.floor(100000 + Math.random() * 900000).toString();
       await supabase
@@ -256,7 +285,6 @@ export function AuthProvider({ children }) {
 
     const esDemoFijo = ['admin@fisionet.hn', 'sofia.paz@fisionet.hn'].includes(usr.usr_email);
 
-    // Método 2FA: verifica que tenga 2FA activo
     if (metodo === '2FA_DIRECTO') {
       if (!usr.usr_mfa_enabled || !usr.usr_mfa_secret) {
         throw new Error('Esta cuenta no tiene un código 2FA activo disponible. Usa el método de Correo + Código OTP.');
@@ -269,7 +297,6 @@ export function AuthProvider({ children }) {
       };
     }
 
-    // Método EMAIL_OTP: genera OTP de 6 dígitos y lo envía vía SendGrid
     const codigoOTP = esDemoFijo
       ? usr.usr_mfa_secret || '123456'
       : Math.floor(100000 + Math.random() * 900000).toString();
@@ -450,6 +477,7 @@ export function AuthProvider({ children }) {
         verify2FACode,
         solicitarRecuperacionOTP,
         confirmarRecuperacionCuenta,
+        renovarSesion,
         logout,
         registrarAuditoria,
       }}
